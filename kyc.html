@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Louder host verification</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#060B2C;color:#fff;font-family:system-ui,Arial,sans-serif;padding:16px;max-width:520px;margin:auto}
+h1{font-size:21px;margin:8px 0 2px}small,.mut{color:#9FB0F0;font-size:12px}
+.card{background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.1);border-radius:18px;padding:14px;margin:12px 0}
+label{display:block;margin-top:10px;font-size:13px;color:#C6D2FF}
+input,select{width:100%;padding:12px;border-radius:12px;border:1px solid #2a3a8a;background:#0c1550;color:#fff;font-size:15px;margin-top:5px}
+input[type=checkbox]{width:auto;margin-right:8px}
+button{border:0;border-radius:14px;padding:14px 16px;font-size:15px;font-weight:700;background:#16C979;color:#04301B;cursor:pointer;margin-top:12px;width:100%}
+#msg{font-size:13px;margin-top:8px;min-height:18px}[hidden]{display:none!important}
+.tip{background:rgba(251,191,36,.12);border:1px solid rgba(251,191,36,.35);border-radius:12px;padding:10px;font-size:12px;color:#FDE68A;margin-top:10px}
+</style>
+</head>
+<body>
+<h1>Louder host verification</h1>
+<small>Verify once, then go online and earn. ஒரு முறை verify பண்ணினா போதும்.</small>
+<div id="msg"></div>
+
+<div class="card" id="loginCard">
+  <input type="hidden" id="base" value="https://louder-api.onrender.com">
+  <label>Mobile number (the one you use in the Louder host app)</label>
+  <input id="phone" inputmode="numeric" maxlength="10" placeholder="10 digit number">
+  <label><input type="checkbox" id="adult">I am 18 years or older</label>
+  <button onclick="sendOtp()">Send OTP</button>
+  <div id="otpBox" hidden>
+    <label>Your name</label><input id="name" placeholder="Name shown to users">
+    <label>OTP</label><input id="otp" inputmode="numeric" maxlength="6" placeholder="6 digit OTP">
+    <button onclick="login()">Verify and continue</button>
+  </div>
+</div>
+
+<div class="card" id="form" hidden>
+  <label>Full name (exactly as on your ID)</label><input id="fname">
+  <label>Date of birth</label><input id="dob" type="date">
+  <label>ID type</label>
+  <select id="idtype">
+    <option value="pan">PAN card</option>
+    <option value="driving_license">Driving licence</option>
+    <option value="voter_id">Voter ID</option>
+    <option value="passport">Passport</option>
+    <option value="aadhaar_masked">Aadhaar (first 8 digits hidden)</option>
+  </select>
+  <div class="tip">Aadhaar? Cover the first 8 digits with your finger or paper before taking the photo. ஆதார் எண்ணின் முதல் 8 இலக்கத்தை மறைச்சு படம் எடுங்க.</div>
+  <label>Photo of your ID (front side, clear and readable)</label>
+  <input id="idfront" type="file" accept="image/*" capture="environment">
+  <label>Selfie (your face, good light)</label>
+  <input id="selfie" type="file" accept="image/*" capture="user">
+  <label style="margin-top:14px"><input type="checkbox" id="consent">I agree that Louder may store these photos only to verify my identity and age. They are deleted 30 days after review.</label>
+  <button onclick="submitKyc()">Submit for verification</button>
+</div>
+
+<div class="card" id="done" hidden><div id="doneTxt" style="font-size:15px"></div></div>
+
+<script>
+const $=s=>document.querySelector(s);
+let token=null;
+const base=()=>$('#base').value.trim().replace(/\/$/,'');
+async function api(m,p,b){
+  const r=await fetch(base()+p,{method:m,headers:Object.assign({'Content-Type':'application/json'},token?{Authorization:'Bearer '+token}:{}),body:b?JSON.stringify(b):undefined});
+  const d=await r.json().catch(()=>({}));
+  if(!r.ok)throw new Error(d.error||('Server error '+r.status));
+  return d;
+}
+function msg(t,ok){const m=$('#msg');m.textContent=t||'';m.style.color=ok?'#5CFFB0':'#FDE68A'}
+async function sendOtp(){
+  try{
+    if(!$('#adult').checked)throw new Error('Please confirm you are 18 or older');
+    msg('Sending OTP... (first time can take a minute)',true);
+    const r=await api('POST','/auth/otp/send',{phone:$('#phone').value.trim()});
+    $('#otpBox').hidden=false;
+    msg(r.devOtp?('Test mode OTP: '+r.devOtp):'OTP sent by SMS. Enter it below.',true);
+  }catch(e){msg(e.message)}
+}
+async function login(){
+  try{
+    const v=await api('POST','/auth/otp/verify',{phone:$('#phone').value.trim(),otp:$('#otp').value.trim(),role:'host',name:$('#name').value.trim(),adult:true,languages:['Tamil']});
+    token=v.token;$('#loginCard').hidden=true;msg('');await status();
+  }catch(e){msg(e.message)}
+}
+async function status(){
+  const s=await api('GET','/host/kyc');
+  $('#form').hidden=true;$('#done').hidden=true;
+  if(s.status==='approved'){$('#done').hidden=false;$('#doneTxt').textContent='✅ Verification approved. Open the Louder app and tap the power button to go online.'}
+  else if(s.submitted&&s.status==='pending'){$('#done').hidden=false;$('#doneTxt').textContent='⏳ Your documents are under review. You will be able to go online once they are approved. You can close this page.'}
+  else{$('#form').hidden=false;if(s.status==='rejected')msg('Last submission was not approved'+(s.note?': '+s.note:'')+'. Please submit again.')}
+}
+function shrink(file,max){
+  return new Promise((ok,no)=>{
+    const img=new Image(),url=URL.createObjectURL(file);
+    img.onload=()=>{
+      const sc=Math.min(1,max/Math.max(img.width,img.height)),c=document.createElement('canvas');
+      c.width=Math.round(img.width*sc);c.height=Math.round(img.height*sc);
+      c.getContext('2d').drawImage(img,0,0,c.width,c.height);URL.revokeObjectURL(url);
+      let q=0.8,d=c.toDataURL('image/jpeg',q);
+      while(d.length>1000000&&q>0.4){q-=0.1;d=c.toDataURL('image/jpeg',q)}
+      ok(d);
+    };
+    img.onerror=()=>no(new Error('Could not read the photo'));
+    img.src=url;
+  });
+}
+async function submitKyc(){
+  try{
+    if(!$('#consent').checked)throw new Error('Please tick the consent box');
+    const a=$('#idfront').files[0],b=$('#selfie').files[0];
+    if(!a||!b)throw new Error('Please add both photos');
+    msg('Uploading...',true);
+    const idFront=await shrink(a,1100),selfie=await shrink(b,900);
+    await api('POST','/host/kyc',{fullName:$('#fname').value,dob:$('#dob').value,idType:$('#idtype').value,selfie,idFront});
+    msg('Submitted ✅',true);await status();
+  }catch(e){msg(e.message)}
+}
+</script>
+</body>
+</html>

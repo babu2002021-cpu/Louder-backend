@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Louder admin</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#F1F4FB;color:#0B1F6B;font-family:system-ui,Arial,sans-serif;padding:14px;max-width:760px;margin:auto}
+h1{font-size:20px;margin:6px 0}small,.mut{color:#64709C;font-size:12px}
+.card{background:#fff;border:1px solid #E2E8F6;border-radius:16px;padding:14px;margin:12px 0}
+input{width:100%;padding:11px;border-radius:10px;border:1px solid #C9D3F0;font-size:14px;margin:5px 0}
+button{border:0;border-radius:10px;padding:10px 14px;font-weight:700;font-size:13px;cursor:pointer;margin:4px 6px 4px 0;background:#1D4ED8;color:#fff}
+button.g{background:#16C979;color:#04301B}button.r{background:#E5484D}button.n{background:#E2E8F6;color:#0B1F6B}
+.tabs{display:flex;gap:6px;flex-wrap:wrap;margin:10px 0}.tabs button.on{background:#0B1F6B}
+.imgs{display:flex;gap:8px;margin:8px 0}.imgs div{flex:1;text-align:center;font-size:11px;color:#64709C}
+.imgs img{width:100%;max-height:260px;object-fit:contain;background:#EEF2FB;border-radius:10px;cursor:zoom-in}
+.row{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:10px 0;border-bottom:1px solid #E2E8F6;font-size:13px}
+.tag{font-size:11px;font-weight:700;padding:2px 9px;border-radius:99px;background:#FEF0D2;color:#B45309}.ok{background:#DDF7EA;color:#0E9F5E}.bad{background:#FDE3E1;color:#C2362E}
+#msg{font-size:13px;color:#C2362E;min-height:16px}
+</style>
+</head>
+<body>
+<h1>Louder admin</h1>
+<div class="card" id="login">
+  <label class="mut">Server</label><input id="base" value="https://louder-api.onrender.com">
+  <label class="mut">Admin key (the ADMIN_KEY from Render)</label><input id="key" type="password">
+  <button onclick="enter()">Open admin</button>
+</div>
+<div id="msg"></div>
+<div id="app" hidden>
+  <div class="tabs" id="tabs"></div>
+  <div id="view"></div>
+</div>
+<script>
+const $=s=>document.querySelector(s);
+let key=sessionStorage.getItem('ak')||'',tab='kyc';
+const base=()=>$('#base').value.trim().replace(/\/$/,'');
+const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+function msg(t){$('#msg').textContent=t||''}
+async function api(m,p,b){
+  const r=await fetch(base()+p,{method:m,headers:{'Content-Type':'application/json','x-admin-key':key},body:b?JSON.stringify(b):undefined});
+  const d=await r.json().catch(()=>({}));
+  if(!r.ok)throw new Error(d.error||('Server error '+r.status));
+  return d;
+}
+async function imgUrl(p){
+  const r=await fetch(base()+p,{headers:{'x-admin-key':key}});
+  if(!r.ok)return null;
+  return URL.createObjectURL(await r.blob());
+}
+async function enter(){
+  key=$('#key').value.trim()||key;
+  try{await api('GET','/admin/hosts');sessionStorage.setItem('ak',key);$('#login').hidden=true;$('#app').hidden=false;msg('');show('kyc')}
+  catch(e){msg(e.message==='Admin only'?'Wrong admin key':e.message)}
+}
+function tabs(){
+  $('#tabs').innerHTML=[['kyc','KYC'],['hosts','Hosts'],['payouts','Payouts'],['reports','Reports']]
+    .map(t=>'<button class="'+(tab===t[0]?'on':'n')+'" onclick="show(\''+t[0]+'\')">'+t[1]+'</button>').join('');
+}
+async function show(t){
+  tab=t;tabs();const v=$('#view');v.innerHTML='<div class="mut">Loading...</div>';msg('');
+  try{
+    if(t==='kyc')await kyc(v);else if(t==='hosts')await hosts(v);else if(t==='payouts')await payouts(v);else await reports(v);
+  }catch(e){v.innerHTML='';msg(e.message)}
+}
+function age(d){return Math.floor((Date.now()-new Date(d).getTime())/(365.25*24*3600*1000))}
+async function kyc(v){
+  const list=await api('GET','/admin/kyc');
+  if(!list.length){v.innerHTML='<div class="card mut">No pending KYC.</div>';return}
+  v.innerHTML='';
+  for(const k of list){
+    const c=document.createElement('div');c.className='card';
+    c.innerHTML='<b>'+esc(k.full_name)+'</b> <span class="tag">'+esc(k.id_type)+'</span><br><span class="mut">Phone '+esc(k.phone)+' · app name '+esc(k.display_name)+' · DOB '+esc(String(k.dob).slice(0,10))+' (age '+age(k.dob)+')</span>'
+     +'<div class="imgs"><div>ID<br><img id="i1-'+k.id+'"></div><div>Selfie<br><img id="i2-'+k.id+'"></div></div>'
+     +'<input id="n-'+k.id+'" placeholder="Note to host (needed when rejecting)">'
+     +'<button class="g" onclick="decide(\''+k.id+'\',true)">Approve</button><button class="r" onclick="decide(\''+k.id+'\',false)">Reject</button>';
+    v.appendChild(c);
+    imgUrl('/admin/kyc/'+k.id+'/id').then(u=>{const e=document.getElementById('i1-'+k.id);if(e&&u){e.src=u;e.onclick=()=>window.open(u)}});
+    imgUrl('/admin/kyc/'+k.id+'/selfie').then(u=>{const e=document.getElementById('i2-'+k.id);if(e&&u){e.src=u;e.onclick=()=>window.open(u)}});
+  }
+}
+async function decide(id,ok){
+  const note=document.getElementById('n-'+id).value;
+  if(!ok&&!note.trim()){msg('Write a short reason before rejecting');return}
+  try{await api('POST','/admin/kyc/'+id+'/decision',{approve:ok,note});show('kyc')}catch(e){msg(e.message)}
+}
+async function hosts(v){
+  const list=await api('GET','/admin/hosts');v.innerHTML='<div class="card">'+(list.map(h=>
+    '<div class="row"><div><b>'+esc(h.display_name)+'</b><br><span class="mut">'+esc(h.phone)+'</span></div><div><span class="tag '+(h.kyc_status==='approved'?'ok':h.kyc_status==='rejected'?'bad':'')+'">'+esc(h.kyc_status)+'</span> <button class="r" onclick="suspend(\''+h.id+'\')">Suspend</button></div></div>').join('')||'<div class="mut">No hosts yet.</div>')+'</div>';
+}
+async function suspend(id){if(!confirm('Suspend this user?'))return;try{await api('POST','/admin/users/'+id+'/suspend');show(tab)}catch(e){msg(e.message)}}
+async function payouts(v){
+  const list=await api('GET','/admin/payouts');v.innerHTML='<div class="card">'+(list.map(p=>
+    '<div class="row"><div><b>'+esc(p.display_name)+'</b> · ₹'+(p.amount_paise/100)+'<br><span class="mut">'+esc(p.phone)+'</span></div><div>'+(p.status==='paid'?'<span class="tag ok">paid</span>':'<button class="g" onclick="paid(\''+p.id+'\')">Mark paid</button>')+'</div></div>').join('')||'<div class="mut">No payout requests.</div>')+'</div>';
+}
+async function paid(id){try{await api('POST','/admin/payouts/'+id+'/paid');show('payouts')}catch(e){msg(e.message)}}
+async function reports(v){
+  const list=await api('GET','/admin/reports');v.innerHTML='<div class="card">'+(list.map(r=>
+    '<div class="row"><div>'+esc(r.reason||'(no reason)')+'<br><span class="mut">'+esc(String(r.created_at).slice(0,16))+' · reported user '+esc(r.reported_id)+'</span></div><button class="r" onclick="suspend(\''+r.reported_id+'\')">Suspend</button></div>').join('')||'<div class="mut">No reports.</div>')+'</div>';
+}
+if(key){$('#key').value=key;enter()}
+</script>
+</body>
+</html>
